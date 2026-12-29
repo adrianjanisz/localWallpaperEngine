@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+*.user
+*.log
+# Personal settings and pictures stay on this computer
+/settings.json
+*.jpg
+*.jpeg
+*.png
