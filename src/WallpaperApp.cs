@@ -92,7 +92,7 @@ internal sealed class WallpaperApp : ApplicationContext
 
         double started = clock.Elapsed.TotalMilliseconds;
         var covers = Visibility.FindCovers();
-        fullScreenApp = Visibility.FullScreenAppInFront(covers);
+        fullScreenApp = Visibility.FullScreenApp(covers);
         bool stopAll = pausedByUser || fullScreenApp || watcher.Locked || watcher.DisplayOff;
         foreach (var m in monitors)
         {

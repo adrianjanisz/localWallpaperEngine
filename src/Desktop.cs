@@ -94,18 +94,22 @@ internal static class Visibility
         return open.Sum(o => (double)o.Width * o.Height) / ((double)area.Width * area.Height);
     }
 
-    /// <summary>True while a game or other full-screen program is in front, on any monitor.</summary>
-    public static bool FullScreenAppInFront(List<Cover> covers)
+    /// <summary>
+    /// True while a game or other full-screen program is up on any monitor. It counts even after clicking over to
+    /// another monitor, because the game is still running and still needs the graphics card.
+    /// </summary>
+    public static bool FullScreenApp(List<Cover> covers)
     {
         const int exclusiveFullScreen = 3;
         if (Native.SHQueryUserNotificationState(out int state) == 0 && state == exclusiveFullScreen) return true;
         nint front = Native.GetForegroundWindow();
         foreach (var c in covers)
         {
-            if (c.Window != front) continue;
-            // An ordinary maximized window can also fill a monitor that has no taskbar.
-            bool ordinary = Native.IsZoomed(front) && (Native.GetWindowLong(front, Native.GWL_STYLE) & Native.WS_CAPTION) == Native.WS_CAPTION;
-            return !ordinary && c.Bounds.Contains(Screen.FromHandle(front).Bounds);
+            if (!c.Bounds.Contains(Screen.FromHandle(c.Window).Bounds)) continue;
+            // Ordinary windows can fill a monitor too, when it has no taskbar. In front, only a maximized window with a title bar
+            // is taken for one. In the background be stricter, or one left-open window would keep everything paused.
+            bool titled = (Native.GetWindowLong(c.Window, Native.GWL_STYLE) & Native.WS_CAPTION) == Native.WS_CAPTION, maximized = Native.IsZoomed(c.Window);
+            if (c.Window == front ? !(titled && maximized) : !titled && !maximized) return true;
         }
         return false;
     }
