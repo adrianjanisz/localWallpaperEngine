@@ -78,6 +78,9 @@ internal sealed unsafe class Renderer : IDisposable
         D3D.Release(ref context); D3D.Release(ref device);
     }
 
+    /// <summary>What became of a frame. A skipped one was refused because the graphics card was still busy with the last.</summary>
+    internal enum Result { Shown, Skipped, DriverRestarted }
+
     /// <summary>One monitor's worth of output.</summary>
     internal sealed class Surface : IDisposable
     {
@@ -93,11 +96,10 @@ internal sealed unsafe class Renderer : IDisposable
             D3D.Release(ref buffer);
         }
 
-        /// <summary>Returns false when the graphics driver restarted and everything has to be rebuilt.</summary>
-        public bool Render(Wallpaper.View scene, PointF mouse)
+        public Result Render(Wallpaper.View scene, PointF mouse)
         {
             scene.Draw(view, mouse);
-            return D3D.Present(chain) is not (D3D.DeviceRemoved or D3D.DeviceReset);
+            return D3D.Present(chain) switch { D3D.DeviceRemoved or D3D.DeviceReset => Result.DriverRestarted, < 0 => Result.Skipped, _ => Result.Shown };
         }
 
         public void Dispose()

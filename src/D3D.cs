@@ -64,6 +64,10 @@ internal static unsafe class D3D
         // Everything else that wants the graphics card goes first.
         nint dxgi = Query(device, DxgiDevice);
         ((delegate* unmanaged<nint, int, int>)Method(dxgi, 10))(dxgi, -7);
+        // All monitors share this limit on waiting frames, so a low one lets the first monitor drawn shut out the others.
+        // Each monitor's own two buffers already keep its queue short.
+        const uint most = 16;
+        ((delegate* unmanaged<nint, uint, int>)Method(dxgi, 12))(dxgi, most);
         Release(ref dxgi);
         return (device, context);
     }
@@ -154,7 +158,6 @@ internal static unsafe class D3D
         nint adapter = 0, factory = 0;
         try
         {
-            ((delegate* unmanaged<nint, uint, int>)Method(dxgi, 12))(dxgi, 1); // at most one queued frame
             Check(((delegate* unmanaged<nint, nint*, int>)Method(dxgi, 7))(dxgi, &adapter));
             Guid iid = new("50c83a1c-e072-4c48-87b0-3630fa36a6d0"); // IDXGIFactory2
             Check(((delegate* unmanaged<nint, Guid*, nint*, int>)Method(adapter, 6))(adapter, &iid, &factory));

@@ -16,7 +16,7 @@ internal sealed class WallpaperApp : ApplicationContext
         public PointF Mouse;
         public bool Active, Stale;
         public double Visible;
-        public int Frames;
+        public int Frames, Skipped;
     }
 
     private readonly Settings settings;
@@ -146,7 +146,7 @@ internal sealed class WallpaperApp : ApplicationContext
             m.View = wallpaper?.CreateView(m.Screen.Bounds.Width, m.Screen.Bounds.Height);
             if (wallpaper == null) continue;
             wallpaper.Advance(0);
-            m.Surface.Render(m.View!, m.Mouse);
+            m.Stale = m.Surface.Render(m.View!, m.Mouse) != Renderer.Result.Shown;
             m.Window.Show(); // not before there is something in it, so a monitor without a wallpaper keeps the normal one
         }
         foreach (var (key, unused) in wallpapers.Where(w => monitors.All(m => m.Wallpaper != w.Value)).ToArray())
@@ -221,9 +221,9 @@ internal sealed class WallpaperApp : ApplicationContext
         slowestCheck = Math.Max(slowestCheck, now * 1000 - started);
         if (log != null && now - lastLog >= 2)
         {
-            Log(string.Join("  ", monitors.Select(m => $"[{m.Screen.Bounds.Width}x{m.Screen.Bounds.Height}@{m.Screen.Bounds.X} visible={m.Visible:P0} fps={m.Frames / (now - lastLog):F1}]"))
+            Log(string.Join("  ", monitors.Select(m => $"[{m.Screen.Bounds.Width}x{m.Screen.Bounds.Height}@{m.Screen.Bounds.X} visible={m.Visible:P0} fps={m.Frames / (now - lastLog):F1}{(m.Skipped > 0 ? $" skipped={m.Skipped}" : "")}]"))
                 + (fullScreenApp ? " fullscreen" : "") + (watcher.Locked ? " locked" : "") + (watcher.DisplayOff ? " display-off" : "") + (paused ? " paused" : "") + $"  slowest check {slowestCheck:F1} ms, longest frame gap {longestGap * 1000:F0} ms");
-            foreach (var m in monitors) m.Frames = 0;
+            foreach (var m in monitors) m.Frames = m.Skipped = 0;
             lastLog = now;
             slowestCheck = longestGap = 0;
         }
@@ -247,12 +247,16 @@ internal sealed class WallpaperApp : ApplicationContext
                 var b = m.Screen.Bounds;
                 float x = Math.Clamp((cursor.X - b.X) * 2f / b.Width - 1, -1, 1), y = Math.Clamp((cursor.Y - b.Y) * 2f / b.Height - 1, -1, 1);
                 m.Mouse = new PointF(m.Mouse.X + (x - m.Mouse.X) * follow, m.Mouse.Y + (y - m.Mouse.Y) * follow);
-                m.Stale = false;
-                if (m.Surface.Render(m.View!, m.Mouse)) { m.Frames++; continue; }
-                Log("graphics driver restarted");
-                DropRenderer();
-                RebuildSoon(FirstRetry);
-                return;
+                var result = m.Surface.Render(m.View!, m.Mouse);
+                if (result == Renderer.Result.DriverRestarted)
+                {
+                    Log("graphics driver restarted");
+                    DropRenderer();
+                    RebuildSoon(FirstRetry);
+                    return;
+                }
+                m.Stale = result == Renderer.Result.Skipped; // then try again next time, even if a video has nothing new by then
+                if (m.Stale) m.Skipped++; else m.Frames++;
             }
         }
     }
