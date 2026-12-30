@@ -4,33 +4,79 @@ using System.Runtime.InteropServices;
 
 namespace LocalWallpaper;
 
+/// <summary>The file is missing, damaged or of a kind Windows can't open.</summary>
+internal sealed class UnreadableFileException(string path, Exception? inner = null) : Exception($"Couldn't open {path}", inner);
+
 /// <summary>Splits a photo into the pieces the shader moves separately. Runs once, when a photo is loaded.</summary>
 internal sealed class PhotoLayers
 {
     public int Width { get; private init; }
     public int Height { get; private init; }
+    /// <summary>Size compared with the file, for positions given in the file's own pixels.</summary>
+    public float Scale { get; private init; }
+    public required Scene Scene { get; init; }
     public byte[] Photo { get; private init; } = [];
-    /// <summary>Two bytes per pixel: how much is sky, how much is the subject.</summary>
-    public byte[] Masks { get; private init; } = [];
+    /// <summary>How much of each pixel is sky.</summary>
+    public byte[] SkyMask { get; private init; } = [];
     public int PlateWidth { get; private init; }
     public int PlateHeight { get; private init; }
     /// <summary>Half-size sky with everything in front of it painted out.</summary>
     public byte[] Plate { get; private init; } = [];
+    public int DepthWidth { get; private init; }
+    public int DepthHeight { get; private init; }
+    /// <summary>Two bytes per pixel at 1/8 size: how much is the subject, and how near it is.</summary>
+    public byte[] Depth { get; private init; } = [];
 
-    public static PhotoLayers Load(string path, Scene scene)
+    public static PhotoLayers Load(string path, IEnumerable<Size> monitors)
     {
-        using var source = new Bitmap(path);
-        int w = source.Width, h = source.Height;
-        using var bitmap = new Bitmap(w, h, PixelFormat.Format32bppRgb);
-        using (var g = Graphics.FromImage(bitmap)) g.DrawImage(source, new Rectangle(0, 0, w, h));
-        byte[] photo = GetPixels(bitmap);
+        var (photo, w, h, scale) = ReadPhoto(path, monitors);
+        var scene = Scene.ForImage(path) ?? new Scene();
 
         bool[] sky = scene.Sky != null ? FindSky(photo, w, h, scene.Sky) : new bool[w * h];
         var (plate, pw, ph) = BuildPlate(photo, sky, w, h);
-        byte[] masks = new byte[w * h * 2];
-        if (scene.Sky != null) FillSkyMask(masks, photo, sky, plate, w, h, pw, ph, scene.Sky);
-        if (scene.Subject.Length > 2) FillSubjectMask(masks, w, h, scene.Subject);
-        return new PhotoLayers { Width = w, Height = h, Photo = photo, Masks = masks, Plate = plate, PlateWidth = pw, PlateHeight = ph };
+        byte[] mask = new byte[w * h];
+        if (scene.Sky != null) FillSkyMask(mask, photo, sky, plate, w, h, pw, ph, scene.Sky);
+        var (depth, dw, dh) = BuildDepth(w, h, scene, scale);
+        return new PhotoLayers
+        {
+            Width = w, Height = h, Scale = scale, Scene = scene, Photo = photo, SkyMask = mask,
+            Plate = plate, PlateWidth = pw, PlateHeight = ph, Depth = depth, DepthWidth = dw, DepthHeight = dh,
+        };
+    }
+
+    /// <summary>Opens the photo the right way up, and no bigger than the largest monitor can show.</summary>
+    private static (byte[] Pixels, int W, int H, float Scale) ReadPhoto(string path, IEnumerable<Size> monitors)
+    {
+        try
+        {
+            using var source = new Bitmap(path);
+            const int orientation = 0x112; // cameras and phones store photos unturned, with a note on how to hold them
+            var turn = !source.PropertyIdList.Contains(orientation) ? RotateFlipType.RotateNoneFlipNone : source.GetPropertyItem(orientation)?.Value?[0] switch
+            {
+                2 => RotateFlipType.RotateNoneFlipX, 3 => RotateFlipType.Rotate180FlipNone, 4 => RotateFlipType.Rotate180FlipX, 5 => RotateFlipType.Rotate90FlipX,
+                6 => RotateFlipType.Rotate90FlipNone, 7 => RotateFlipType.Rotate270FlipX, 8 => RotateFlipType.Rotate270FlipNone, _ => RotateFlipType.RotateNoneFlipNone,
+            };
+            bool sideways = turn is RotateFlipType.Rotate90FlipX or RotateFlipType.Rotate90FlipNone or RotateFlipType.Rotate270FlipX or RotateFlipType.Rotate270FlipNone;
+            var (uprightW, uprightH) = sideways ? (source.Height, source.Width) : (source.Width, source.Height);
+            float scale = monitors.Max(m => Math.Max((float)m.Width / uprightW, (float)m.Height / uprightH));
+            if (scale > 0.9f) scale = 1;
+
+            int w = Math.Max(1, (int)MathF.Ceiling(source.Width * scale)), h = Math.Max(1, (int)MathF.Ceiling(source.Height * scale));
+            using var bitmap = new Bitmap(w, h, PixelFormat.Format32bppRgb);
+            using (var g = Graphics.FromImage(bitmap))
+            using (var edges = new ImageAttributes())
+            {
+                edges.SetWrapMode(WrapMode.TileFlipXY); // or the border would be blended with black
+                if (scale < 1) (g.InterpolationMode, g.PixelOffsetMode) = (InterpolationMode.HighQualityBicubic, PixelOffsetMode.HighQuality);
+                g.DrawImage(source, new Rectangle(0, 0, w, h), 0, 0, source.Width, source.Height, GraphicsUnit.Pixel, edges);
+            }
+            bitmap.RotateFlip(turn);
+            return (GetPixels(bitmap), bitmap.Width, bitmap.Height, scale);
+        }
+        catch (Exception e) when (e is ArgumentException or IOException or OutOfMemoryException or ExternalException or UnauthorizedAccessException)
+        {
+            throw new UnreadableFileException(path, e); // Windows' picture code reports a damaged file as any of these
+        }
     }
 
     public static byte[] GetPixels(Bitmap b)
@@ -195,7 +241,7 @@ internal sealed class PhotoLayers
     /// Compares each pixel with the painted-out sky behind it. That gives soft edges and also catches
     /// sky showing through railings and mesh, which spreading from the top can't reach.
     /// </summary>
-    private static void FillSkyMask(byte[] masks, byte[] p, bool[] sky, byte[] plate, int w, int h, int pw, int ph, Scene.SkyHint hint)
+    private static void FillSkyMask(byte[] mask, byte[] p, bool[] sky, byte[] plate, int w, int h, int pw, int ph, Scene.SkyHint hint)
     {
         const int reach = 48;
         int bottom = (int)(h * hint.Horizon);
@@ -209,7 +255,7 @@ internal sealed class PhotoLayers
                 float behind = Luma(plate, (Math.Min(y / 2, ph - 1) * pw + Math.Min(x / 2, pw - 1)) * 4);
                 float light = Smooth(behind * 0.62f, behind * 0.90f, Luma(p, i * 4));
                 float neutral = 1 - Smooth(hint.MaxWarmth * 0.6f, hint.MaxWarmth * 1.3f, p[i * 4 + 2] - p[i * 4]);
-                masks[i * 2] = (byte)(255 * light * neutral + 0.5f);
+                mask[i] = (byte)(255 * light * neutral + 0.5f);
             }
         });
     }
@@ -231,25 +277,52 @@ internal sealed class PhotoLayers
         return both;
     }
 
-    private static void FillSubjectMask(byte[] masks, int w, int h, float[][] outline)
+    /// <summary>
+    /// A rough guess at distance: far above the horizon, nearer towards the bottom edge, and the subject all at one distance.
+    /// Kept small and soft, because a hard edge would tear when near and far move apart.
+    /// </summary>
+    private static (byte[] Pixels, int W, int H) BuildDepth(int w, int h, Scene scene, float scale)
     {
-        // Drawn at 1/8 size and enlarged smoothly, which gives the outline a soft edge for free.
         const int shrink = 8;
-        using var small = new Bitmap(w / shrink, h / shrink, PixelFormat.Format32bppRgb);
-        using (var g = Graphics.FromImage(small))
+        int dw = Math.Max(1, w / shrink), dh = Math.Max(1, h / shrink);
+        var subject = new float[dw * dh];
+        float horizon = scene.Sky?.Horizon ?? 0.35f, subjectDepth = 0;
+        float Ground(float y) => Math.Clamp((y - horizon) / (1 - horizon), 0, 1);
+        if (scene.Subject.Length > 2)
         {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.FillPolygon(Brushes.White, outline.Select(q => new PointF(q[0] / shrink, q[1] / shrink)).ToArray());
+            using var shape = new Bitmap(dw, dh, PixelFormat.Format32bppRgb);
+            using (var g = Graphics.FromImage(shape))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.FillPolygon(Brushes.White, scene.Subject.Select(q => new PointF(q[0] * scale / shrink, q[1] * scale / shrink)).ToArray());
+            }
+            byte[] pixels = GetPixels(shape);
+            for (int i = 0; i < subject.Length; i++) subject[i] = pixels[i * 4] / 255f;
+            subjectDepth = Ground(scene.Subject.Max(q => q[1]) * scale / h);
         }
-        using var full = new Bitmap(w, h, PixelFormat.Format32bppRgb);
-        using (var g = Graphics.FromImage(full))
+        float[] soft = Blur(Blur(subject, dw, dh, 3), dw, dh, 3);
+        var result = new byte[dw * dh * 2];
+        for (int i = 0; i < subject.Length; i++)
         {
-            g.InterpolationMode = InterpolationMode.HighQualityBilinear;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.DrawImage(small, new Rectangle(0, 0, w, h));
+            float ground = Ground((i / dw + 0.5f) / dh);
+            result[i * 2] = (byte)(subject[i] * 255 + 0.5f);
+            result[i * 2 + 1] = (byte)((ground + (subjectDepth - ground) * soft[i]) * 255 + 0.5f);
         }
-        byte[] pixels = GetPixels(full);
-        for (int i = 0; i < w * h; i++) masks[i * 2 + 1] = pixels[i * 4];
+        return (result, dw, dh);
+    }
+
+    private static float[] Blur(float[] from, int w, int h, int radius)
+    {
+        var to = new float[from.Length];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                float sum = 0;
+                for (int dy = -radius; dy <= radius; dy++)
+                    for (int dx = -radius; dx <= radius; dx++) sum += from[Math.Clamp(y + dy, 0, h - 1) * w + Math.Clamp(x + dx, 0, w - 1)];
+                to[y * w + x] = sum / ((2 * radius + 1) * (2 * radius + 1));
+            }
+        return to;
     }
 
     private static float Smooth(float from, float to, float v)

@@ -11,13 +11,14 @@ internal sealed class WallpaperApp : ApplicationContext
         public required Screen Screen;
         public required WallpaperWindow Window;
         public required Renderer.Surface Surface;
+        public required Wallpaper.View View;
+        public PointF Mouse;
         public bool Active;
         public double Visible;
         public int Frames;
     }
 
     private readonly Settings settings;
-    private readonly Scene scene;
     private readonly StreamWriter? log;
     private readonly List<Monitor> monitors = [];
     private readonly SystemWatcher watcher;
@@ -27,14 +28,14 @@ internal sealed class WallpaperApp : ApplicationContext
     private readonly System.Windows.Forms.Timer rebuildTimer = new() { Interval = 700 };
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private Renderer? renderer;
+    private Wallpaper? wallpaper;
     private nint layer;
-    private double time, lastFrame, lastLog, slowestCheck, longestGap;
+    private double lastFrame, lastLog, slowestCheck, longestGap;
     private bool pausedByUser, fullScreenApp;
 
     public WallpaperApp(Settings settings, string? logPath)
     {
         this.settings = settings;
-        scene = Scene.ForImage(settings.Image!);
         if (logPath != null) log = new StreamWriter(logPath) { AutoFlush = true };
 
         var pause = new ToolStripMenuItem("Pause") { CheckOnClick = true };
@@ -62,25 +63,28 @@ internal sealed class WallpaperApp : ApplicationContext
         layer = WallpaperWindow.FindLayer();
         if (layer == 0) { Log("desktop layer not found, trying again"); rebuildTimer.Start(); return; }
 
-        // The decoded photo is only needed for the upload, so let it go right after.
-        renderer ??= new Renderer(PhotoLayers.Load(settings.Image!, scene), scene);
+        renderer ??= new Renderer();
+        wallpaper ??= renderer.Load(settings.Shared!, settings, [.. Screen.AllScreens.Select(s => s.Bounds.Size)]);
+        wallpaper.Advance(0);
         foreach (var screen in Screen.AllScreens)
         {
             var window = new WallpaperWindow(layer, screen.Bounds);
-            var surface = renderer.CreateSurface(window.Handle, screen.Bounds.Width, screen.Bounds.Height);
-            surface.Render((float)time);
+            var surface = new Renderer.Surface(renderer, window.Handle, screen.Bounds.Width, screen.Bounds.Height);
+            var view = wallpaper.CreateView(screen.Bounds.Width, screen.Bounds.Height);
+            surface.Render(view, default);
             window.Show();
-            monitors.Add(new Monitor { Screen = screen, Window = window, Surface = surface });
+            monitors.Add(new Monitor { Screen = screen, Window = window, Surface = surface, View = view });
         }
         Log($"built {monitors.Count} monitors");
         Check();
+        // The decoded photo was only needed for the upload, so let it go right away.
         GC.Collect(2, GCCollectionMode.Aggressive, true, true);
     }
 
     private void TearDown()
     {
         pacer.Running = false;
-        foreach (var m in monitors) { m.Surface.Dispose(); m.Window.Dispose(); }
+        foreach (var m in monitors) { m.View.Dispose(); m.Surface.Dispose(); m.Window.Dispose(); }
         monitors.Clear();
     }
 
@@ -116,16 +120,24 @@ internal sealed class WallpaperApp : ApplicationContext
     private void Frame()
     {
         // Time only moves while something is drawn, so a paused scene picks up where it stopped.
-        double now = clock.Elapsed.TotalSeconds;
-        time += Math.Min(now - lastFrame, 0.1);
+        double now = clock.Elapsed.TotalSeconds, step = Math.Min(now - lastFrame, 0.1);
         longestGap = Math.Max(longestGap, now - lastFrame);
         lastFrame = now;
+        wallpaper!.Advance(step);
+
+        var cursor = Cursor.Position;
+        float follow = 1 - (float)Math.Exp(-step / 0.35); // the depth effect glides after the mouse
         foreach (var m in monitors)
         {
             if (!m.Active) continue;
-            if (m.Surface.Render((float)time)) { m.Frames++; continue; }
+            var b = m.Screen.Bounds;
+            float x = Math.Clamp((cursor.X - b.X) * 2f / b.Width - 1, -1, 1), y = Math.Clamp((cursor.Y - b.Y) * 2f / b.Height - 1, -1, 1);
+            m.Mouse = new PointF(m.Mouse.X + (x - m.Mouse.X) * follow, m.Mouse.Y + (y - m.Mouse.Y) * follow);
+            if (m.Surface.Render(m.View, m.Mouse)) { m.Frames++; continue; }
             Log("graphics driver restarted");
             TearDown();
+            wallpaper.Dispose();
+            wallpaper = null;
             renderer?.Dispose();
             renderer = null;
             rebuildTimer.Start();
@@ -141,6 +153,7 @@ internal sealed class WallpaperApp : ApplicationContext
         rebuildTimer.Stop();
         TearDown();
         pacer.Dispose();
+        wallpaper?.Dispose();
         renderer?.Dispose();
         watcher.Dispose();
         tray.Visible = false;

@@ -13,11 +13,13 @@ internal static class Program
 
         try
         {
-            var settings = Settings.Load();
-            settings.Image = Option("--image") ?? settings.Image;
-            if (!File.Exists(settings.Image)) throw new FileNotFoundException($"No picture to animate. Looked for: {settings.Image}");
+            var settings = Settings.Load(Option("--settings"));
+            settings.ImageForNow = Option("--image");
+            string image = settings.Shared ?? "", folder = Option("--snapshot") ?? "";
+            if (!File.Exists(image))
+                throw new FileNotFoundException($"No picture to animate. Looked for: {settings.Shared ?? "your Windows wallpaper, but none is set"}");
 
-            if (Option("--snapshot") is { } folder) return Snapshot(settings, folder, Option("--size") ?? "1920x1080", Option("--times") ?? "0");
+            if (folder != "") return Snapshot(settings, image, folder, Option("--size") ?? "1920x1080", Option("--times") ?? "0", Option("--mouse") ?? "0,0");
 
             using var single = new Mutex(true, "LocalWallpaper.Running", out bool first);
             if (!first) return 0;
@@ -40,18 +42,28 @@ internal static class Program
     }
 
     /// <summary>Saves frames and the separated layers as PNGs, without touching the desktop.</summary>
-    private static int Snapshot(Settings settings, string folder, string size, string times)
+    private static int Snapshot(Settings settings, string image, string folder, string size, string times, string mouse)
     {
         Directory.CreateDirectory(folder);
-        var scene = Scene.ForImage(settings.Image!);
-        var photo = PhotoLayers.Load(settings.Image!, scene);
         int[] wh = size.Split('x').Select(int.Parse).ToArray();
-        using var renderer = new Renderer(photo, scene);
+        float[] xy = mouse.Split(',').Select(float.Parse).ToArray();
+        Size[] monitors = [new(wh[0], wh[1])];
+        using var renderer = new Renderer();
+        using var wallpaper = renderer.Load(image, settings, monitors);
+        using var view = wallpaper.CreateView(wh[0], wh[1]);
+        double now = 0;
         foreach (string t in times.Split(','))
-            using (var frame = renderer.Snapshot(wh[0], wh[1], float.Parse(t))) frame.Save(Path.Combine(folder, $"frame-{t}.png"), ImageFormat.Png);
+        {
+            wallpaper.Advance(double.Parse(t) - now);
+            now = double.Parse(t);
+            using var frame = renderer.Snapshot(view, wh[0], wh[1], new PointF(xy[0], xy[1]));
+            frame.Save(Path.Combine(folder, $"frame-{t}.png"), ImageFormat.Png);
+        }
 
+        var photo = PhotoLayers.Load(image, monitors);
         Save("plate.png", photo.PlateWidth, photo.PlateHeight, i => (photo.Plate[i * 4 + 2], photo.Plate[i * 4 + 1], photo.Plate[i * 4]));
-        Save("masks.png", photo.Width, photo.Height, i => (photo.Masks[i * 2], photo.Masks[i * 2 + 1], (byte)0));
+        Save("sky.png", photo.Width, photo.Height, i => (photo.SkyMask[i], photo.SkyMask[i], photo.SkyMask[i]));
+        Save("depth.png", photo.DepthWidth, photo.DepthHeight, i => (photo.Depth[i * 2], photo.Depth[i * 2 + 1], (byte)0));
         return 0;
 
         void Save(string name, int w, int h, Func<int, (byte R, byte G, byte B)> pixel)

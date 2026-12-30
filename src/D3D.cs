@@ -9,7 +9,8 @@ namespace LocalWallpaper;
 /// </summary>
 internal static unsafe class D3D
 {
-    public const uint FormatBgra8 = 87, FormatRg8 = 49;
+    public const uint FormatBgra8 = 87, FormatRg8 = 49, FormatR8 = 61, FormatRgba16Float = 10;
+    public const uint BindRead = 0x8, BindDraw = 0x20;
     public const int DeviceRemoved = unchecked((int)0x887A0005), DeviceReset = unchecked((int)0x887A0007), StillDrawing = unchecked((int)0x887A000A);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -29,8 +30,8 @@ internal static unsafe class D3D
     private static extern int D3DCompile(byte* src, nuint length, [MarshalAs(UnmanagedType.LPStr)] string name, nint defines, nint include,
         [MarshalAs(UnmanagedType.LPStr)] string entry, [MarshalAs(UnmanagedType.LPStr)] string target, uint flags1, uint flags2, nint* code, nint* errors);
 
-    private static void* Method(nint obj, int slot) => (*(void***)obj)[slot];
-    private static void Check(int hr) { if (hr < 0) Marshal.ThrowExceptionForHR(hr); }
+    public static void* Method(nint obj, int slot) => (*(void***)obj)[slot];
+    public static void Check(int hr) { if (hr < 0) Marshal.ThrowExceptionForHR(hr); }
 
     public static void Release(ref nint obj)
     {
@@ -38,12 +39,14 @@ internal static unsafe class D3D
         obj = 0;
     }
 
-    private static nint Query(nint obj, Guid iid)
+    public static nint Query(nint obj, Guid iid)
     {
         nint result;
         Check(((delegate* unmanaged<nint, Guid*, nint*, int>)Method(obj, 0))(obj, &iid, &result));
         return result;
     }
+
+    private static readonly Guid DxgiDevice = new("77db970f-6276-48ba-ba28-070143b4392c"); // IDXGIDevice1
 
     public static (nint Device, nint Context) CreateDevice()
     {
@@ -51,6 +54,11 @@ internal static unsafe class D3D
         uint level = 0xb000; // feature level 11_0
         nint device, context;
         Check(D3D11CreateDevice(0, 1, 0, singleThreaded | bgra, &level, 1, 7, &device, null, &context));
+
+        // Everything else that wants the graphics card goes first.
+        nint dxgi = Query(device, DxgiDevice);
+        ((delegate* unmanaged<nint, int, int>)Method(dxgi, 10))(dxgi, -7);
+        Release(ref dxgi);
         return (device, context);
     }
 
@@ -114,10 +122,16 @@ internal static unsafe class D3D
             Bind = mips ? 0x28u : 0x8u, Misc = mips ? 1u : 0u,
         });
         fixed (byte* p = pixels) UpdateSubresource(context, texture, p, (uint)(width * bytesPerPixel));
-        nint view;
-        Check(((delegate* unmanaged<nint, nint, void*, nint*, int>)Method(device, 7))(device, texture, null, &view));
+        nint view = CreateReadView(device, texture);
         if (mips) ((delegate* unmanaged<nint, nint, void>)Method(context, 54))(context, view);
         Release(ref texture);
+        return view;
+    }
+
+    public static nint CreateReadView(nint device, nint texture)
+    {
+        nint view;
+        Check(((delegate* unmanaged<nint, nint, void*, nint*, int>)Method(device, 7))(device, texture, null, &view));
         return view;
     }
 
@@ -130,7 +144,7 @@ internal static unsafe class D3D
 
     public static nint CreateSwapChain(nint device, nint hwnd, int width, int height)
     {
-        nint dxgi = Query(device, new Guid("77db970f-6276-48ba-ba28-070143b4392c")); // IDXGIDevice1
+        nint dxgi = Query(device, DxgiDevice);
         nint adapter = 0, factory = 0;
         try
         {
@@ -176,13 +190,15 @@ internal static unsafe class D3D
         fixed (nint* p = samplers) ((delegate* unmanaged<nint, uint, uint, nint*, void>)Method(context, 10))(context, 0, (uint)samplers.Length, p);
     }
 
-    public static void DrawFullScreen(nint context, nint target, int width, int height)
+    /// <summary>Must come before the images are bound: Direct3D refuses to read an image that is still being drawn to.</summary>
+    public static void SetTarget(nint context, nint target, int width, int height)
     {
         float* viewport = stackalloc float[6] { 0, 0, width, height, 0, 1 };
         ((delegate* unmanaged<nint, uint, float*, void>)Method(context, 44))(context, 1, viewport);
         ((delegate* unmanaged<nint, uint, nint*, nint, void>)Method(context, 33))(context, 1, &target, 0);
-        ((delegate* unmanaged<nint, uint, uint, void>)Method(context, 13))(context, 3, 0);
     }
+
+    public static void DrawFullScreen(nint context) => ((delegate* unmanaged<nint, uint, uint, void>)Method(context, 13))(context, 3, 0);
 
     public static void CopyResource(nint context, nint to, nint from) =>
         ((delegate* unmanaged<nint, nint, nint, void>)Method(context, 47))(context, to, from);
