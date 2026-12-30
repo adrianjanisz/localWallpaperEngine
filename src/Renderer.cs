@@ -9,13 +9,14 @@ internal sealed unsafe class Renderer : IDisposable
 
     private readonly nint[] samplers = new nint[2];
     private nint device, context, vertexShader, constantBuffer;
-    private nint still, effects, photo, noise;
+    private nint still, effects, photo, video, noise;
 
     public nint Device => device;
     public nint Context => context;
     public nint StillShader => still;
     public nint EffectsShader => effects;
     public nint PhotoShader => photo;
+    public nint VideoShader => video;
     /// <summary>Soft random clouds, used by everything that drifts.</summary>
     public nint Noise => noise;
 
@@ -26,18 +27,18 @@ internal sealed unsafe class Renderer : IDisposable
         string source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "shaders", name));
         vertexShader = D3D.CreateVertexShader(device, D3D.Compile(source, name, "vs", "vs_5_0"));
         nint Pixel(string entry) => D3D.CreatePixelShader(device, D3D.Compile(source, name, entry, "ps_5_0"));
-        (still, effects, photo) = (Pixel("still"), Pixel("effects"), Pixel("ps"));
+        (still, effects, photo, video) = (Pixel("still"), Pixel("effects"), Pixel("ps"), Pixel("video"));
         constantBuffer = D3D.CreateConstantBuffer(device, ConstantFloats * sizeof(float));
         noise = D3D.CreateImage(device, context, LocalWallpaper.Noise.Create(), LocalWallpaper.Noise.Size, LocalWallpaper.Noise.Size, D3D.FormatBgra8, 4, mips: true);
         samplers[0] = D3D.CreateSampler(device, 2 /* mirror */);
         samplers[1] = D3D.CreateSampler(device, 1 /* wrap */);
     }
 
-    /// <summary>Opens a picture. The monitor sizes tell it how much detail is worth keeping.</summary>
+    /// <summary>Opens a picture or a video. The monitor sizes tell it how much detail is worth keeping.</summary>
     public Wallpaper Load(string path, Settings settings, IReadOnlyCollection<Size> monitors)
     {
         if (!File.Exists(path)) throw new UnreadableFileException(path);
-        return new PhotoWallpaper(this, PhotoLayers.Load(path, monitors), settings);
+        return VideoWallpaper.IsVideo(path) ? new VideoWallpaper(this, path, monitors) : new PhotoWallpaper(this, PhotoLayers.Load(path, monitors), settings);
     }
 
     public void Draw(nint shader, nint target, int width, int height, float[] constants, ReadOnlySpan<nint> images)
@@ -72,7 +73,7 @@ internal sealed unsafe class Renderer : IDisposable
     {
         if (context != 0) D3D.ClearAndFlush(context);
         for (int i = 0; i < samplers.Length; i++) D3D.Release(ref samplers[i]);
-        D3D.Release(ref noise); D3D.Release(ref photo); D3D.Release(ref effects); D3D.Release(ref still);
+        D3D.Release(ref noise); D3D.Release(ref video); D3D.Release(ref photo); D3D.Release(ref effects); D3D.Release(ref still);
         D3D.Release(ref constantBuffer); D3D.Release(ref vertexShader);
         D3D.Release(ref context); D3D.Release(ref device);
     }
@@ -109,7 +110,7 @@ internal sealed unsafe class Renderer : IDisposable
     }
 }
 
-/// <summary>A picture that can be shown on any number of monitors.</summary>
+/// <summary>A picture or video that can be shown on any number of monitors.</summary>
 internal abstract class Wallpaper : IDisposable
 {
     /// <summary>Moves time forward. Returns false when there is nothing new to draw.</summary>

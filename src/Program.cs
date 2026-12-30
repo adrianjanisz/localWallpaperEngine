@@ -66,14 +66,18 @@ internal static class Program
         using var renderer = new Renderer();
         using var wallpaper = renderer.Load(image, settings, monitors);
         using var view = wallpaper.CreateView(wh[0], wh[1]);
+        bool video = VideoWallpaper.IsVideo(image);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         double now = 0;
         foreach (string t in times.Split(','))
         {
-            wallpaper.Advance(double.Parse(t) - now);
+            if (video) while (!wallpaper.Advance(0) || clock.Elapsed.TotalSeconds < double.Parse(t)) Thread.Sleep(5); // a video keeps its own time
+            else wallpaper.Advance(double.Parse(t) - now);
             now = double.Parse(t);
             using var frame = renderer.Snapshot(view, wh[0], wh[1], new PointF(xy[0], xy[1]));
             frame.Save(Path.Combine(folder, $"frame-{t}.png"), ImageFormat.Png);
         }
+        if (video) return 0;
 
         var photo = PhotoLayers.Load(image, monitors);
         Save("plate.png", photo.PlateWidth, photo.PlateHeight, i => (photo.Plate[i * 4 + 2], photo.Plate[i * 4 + 1], photo.Plate[i * 4]));

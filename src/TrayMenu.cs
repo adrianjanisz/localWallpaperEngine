@@ -32,7 +32,7 @@ internal sealed class TrayMenu : IDisposable
         menu.Items.Add(new ToolStripSeparator());
 
         var wallpaper = Submenu("Wallpaper");
-        Add(wallpaper, "Choose a picture...", () => Pick(null));
+        Add(wallpaper, "Choose a picture or video...", () => Pick(null));
         Add(wallpaper, "Use my Windows wallpaper", () => WallpaperPicked?.Invoke(null, null), settings.ImageForNow == null && settings.Image == null);
         var screens = Screen.AllScreens.OrderBy(s => s.Bounds.X).ToArray();
         if (screens.Length > 1)
@@ -44,7 +44,7 @@ internal sealed class TrayMenu : IDisposable
                 bool own = settings.Monitors.ContainsKey(screen.DeviceName);
                 var item = new ToolStripMenuItem($"{MonitorName(i, screens)} ({screen.Bounds.Width} x {screen.Bounds.Height})");
                 wallpaper.Add(item);
-                Add(item.DropDownItems, "Choose a picture...", () => Pick(screen.DeviceName), own);
+                Add(item.DropDownItems, "Choose a picture or video...", () => Pick(screen.DeviceName), own);
                 Add(item.DropDownItems, "Same as the others", () => WallpaperPicked?.Invoke(screen.DeviceName, null), !own);
             }
         }
@@ -109,8 +109,8 @@ internal sealed class TrayMenu : IDisposable
         const string pictures = "*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff";
         using var dialog = new OpenFileDialog
         {
-            Title = "Choose a picture",
-            Filter = $"Pictures|{pictures}",
+            Title = "Choose a picture or video",
+            Filter = $"Pictures and videos|{pictures};{VideoWallpaper.FileFilter}|Pictures|{pictures}|Videos|{VideoWallpaper.FileFilter}",
         };
         if (dialog.ShowDialog() == DialogResult.OK) WallpaperPicked?.Invoke(monitor, dialog.FileName);
     }

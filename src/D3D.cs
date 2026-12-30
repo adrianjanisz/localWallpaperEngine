@@ -50,10 +50,16 @@ internal static unsafe class D3D
 
     public static (nint Device, nint Context) CreateDevice()
     {
-        const uint singleThreaded = 0x1, bgra = 0x20;
+        const uint bgra = 0x20, video = 0x800;
         uint level = 0xb000; // feature level 11_0
         nint device, context;
-        Check(D3D11CreateDevice(0, 1, 0, singleThreaded | bgra, &level, 1, 7, &device, null, &context));
+        if (D3D11CreateDevice(0, 1, 0, bgra | video, &level, 1, 7, &device, null, &context) < 0)
+            Check(D3D11CreateDevice(0, 1, 0, bgra, &level, 1, 7, &device, null, &context));
+
+        // Windows decodes videos on its own threads, using this same device.
+        nint locks = Query(context, new Guid("9b7e4e00-342c-4106-a19f-4f2704f689f0")); // ID3D10Multithread
+        ((delegate* unmanaged<nint, int, int>)Method(locks, 5))(locks, 1);
+        Release(ref locks);
 
         // Everything else that wants the graphics card goes first.
         nint dxgi = Query(device, DxgiDevice);

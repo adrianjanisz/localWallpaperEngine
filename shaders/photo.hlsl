@@ -83,6 +83,11 @@ float4 still(V i) : SV_Target
     return float4(Fit(photo, i.uv, 4).rgb, Shrunk(skyMask, i.uv, 2).r);
 }
 
+float4 video(V i) : SV_Target
+{
+    return float4(Fit(photo, i.uv, 2).rgb, 1);
+}
+
 float4 effects(V i) : SV_Target
 {
     // The picture's border stays put, or the mouse would pull in what lies beyond it.

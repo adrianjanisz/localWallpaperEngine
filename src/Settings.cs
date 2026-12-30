@@ -17,7 +17,7 @@ internal sealed class Settings
         WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
     };
 
-    /// <summary>Picture for every monitor. Empty means whatever Windows uses as its wallpaper.</summary>
+    /// <summary>Picture or video for every monitor. Empty means whatever Windows uses as its wallpaper.</summary>
     public string? Image { get; set; }
     /// <summary>Monitors that show something else, by Windows' name for them.</summary>
     public Dictionary<string, string> Monitors { get; set; } = [];
