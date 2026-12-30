@@ -18,7 +18,7 @@ internal static class Native
     public const int GWL_STYLE = -16, GWL_EXSTYLE = -20;
     public const int WS_CHILD = 0x40000000, WS_CAPTION = 0x00C00000;
     public const int WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_LAYERED = 0x80000, WS_EX_NOACTIVATE = 0x08000000;
-    public const int WM_ERASEBKGND = 0x14, WM_DISPLAYCHANGE = 0x7E, WM_POWERBROADCAST = 0x218, WM_WTSSESSION_CHANGE = 0x2B1;
+    public const int WM_ERASEBKGND = 0x14, WM_SETTINGCHANGE = 0x1A, WM_DISPLAYCHANGE = 0x7E, WM_POWERBROADCAST = 0x218, WM_WTSSESSION_CHANGE = 0x2B1;
 
     [DllImport("user32", CharSet = CharSet.Unicode)] public static extern nint FindWindow(string cls, string? title);
     [DllImport("user32", CharSet = CharSet.Unicode)] public static extern nint FindWindowEx(nint parent, nint after, string cls, string? title);
@@ -50,6 +50,8 @@ internal static class Native
     [DllImport("kernel32", CharSet = CharSet.Unicode)] public static extern nint CreateWaitableTimerEx(nint attrs, string? name, uint flags, uint access);
     [DllImport("kernel32")] public static extern bool SetWaitableTimer(nint timer, ref long due, int period, nint cb, nint arg, bool resume);
     [DllImport("kernel32")] public static extern uint WaitForSingleObject(nint h, uint ms);
+
+    [DllImport("user32")] public static extern bool DestroyIcon(nint icon);
 
     public static string ClassName(nint h)
     {

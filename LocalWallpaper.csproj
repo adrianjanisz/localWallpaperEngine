@@ -17,7 +17,6 @@
   <ItemGroup>
     <None Include="shaders\**" CopyToOutputDirectory="PreserveNewest" />
     <None Include="scenes\**" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="settings.json" Condition="Exists('settings.json')" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

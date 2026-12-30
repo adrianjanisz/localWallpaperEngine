@@ -16,7 +16,8 @@ internal static class Program
             var settings = Settings.Load(Option("--settings"));
             settings.ImageForNow = Option("--image");
             string image = settings.Shared ?? "", folder = Option("--snapshot") ?? "";
-            if (!File.Exists(image))
+            // A chosen file that has since disappeared is no reason not to start: the Windows wallpaper steps in and the menu can fix it.
+            if (!File.Exists(image) && (folder != "" || !File.Exists(Settings.WindowsWallpaper)))
                 throw new FileNotFoundException($"No picture to animate. Looked for: {settings.Shared ?? "your Windows wallpaper, but none is set"}");
 
             if (folder != "") return Snapshot(settings, image, folder, Option("--size") ?? "1920x1080", Option("--times") ?? "0", Option("--mouse") ?? "0,0");
@@ -25,11 +26,7 @@ internal static class Program
             if (!first) return 0;
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             var app = new WallpaperApp(settings, Option("--log"));
-            if (Option("--seconds") is { } seconds)
-            {
-                var stop = new System.Windows.Forms.Timer { Interval = int.Parse(seconds) * 1000, Enabled = true };
-                stop.Tick += (_, _) => { stop.Stop(); app.ExitThread(); };
-            }
+            if (Option("--do") is { } steps) Rehearse(app, steps);
             Application.Run(app);
             return 0;
         }
@@ -38,6 +35,24 @@ internal static class Program
             Console.Error.WriteLine(e);
             if (args.Length == 0) MessageBox.Show(e.Message, "Local Wallpaper", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
+        }
+    }
+
+    /// <summary>Runs a list of timed steps, such as "2 click Rain/Heavy; 5 pick C:\a.jpg; 9 quit", so a live run can be tested without touching the mouse.</summary>
+    private static void Rehearse(WallpaperApp app, string steps)
+    {
+        foreach (string step in steps.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            string[] part = step.Split(' ', 3);
+            var timer = new System.Windows.Forms.Timer { Interval = Math.Max(1, (int)(float.Parse(part[0]) * 1000)), Enabled = true };
+            timer.Tick += (_, _) =>
+            {
+                timer.Dispose();
+                if (part[1] == "quit") app.ExitThread();
+                else if (part[1] == "click") app.Click(part[2]);
+                else if (part[1] == "pick") app.Pick(null, part[2]);
+                else if (part[1].StartsWith("pick@")) app.Pick(part[1][5..], part[2]);
+            };
         }
     }
 
