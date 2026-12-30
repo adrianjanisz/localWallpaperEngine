@@ -8,7 +8,7 @@ namespace LocalWallpaper;
 internal enum Motion { Calm, Normal, Strong }
 internal enum Rain { Off, Light, Heavy }
 
-/// <summary>Everything the tray menu changes. Kept in settings.json next to the app.</summary>
+/// <summary>Everything the dashboard changes. Kept in settings.json next to the app.</summary>
 internal sealed class Settings
 {
     public static readonly JsonSerializerOptions Json = new()
@@ -30,15 +30,15 @@ internal sealed class Settings
     /// <summary>A monitor pauses when less than this share of it is visible.</summary>
     public double PauseBelowVisible { get; set; } = 0.05;
 
-    private string file = "";
+    [JsonIgnore] public string File { get; private set; } = "";
     /// <summary>A picture given on the command line. Used for this run only, never saved.</summary>
     [JsonIgnore] public string? ImageForNow { get; set; }
 
     public static Settings Load(string? path = null)
     {
         string file = path ?? Path.Combine(AppContext.BaseDirectory, "settings.json");
-        var s = File.Exists(file) ? JsonSerializer.Deserialize<Settings>(File.ReadAllText(file), Json) ?? new Settings() : new Settings();
-        s.file = file;
+        var s = System.IO.File.Exists(file) ? JsonSerializer.Deserialize<Settings>(System.IO.File.ReadAllText(file), Json) ?? new Settings() : new Settings();
+        s.File = file;
         s.Fps = Math.Clamp(s.Fps, 1, 144);
         return s;
     }
@@ -46,9 +46,20 @@ internal sealed class Settings
     public void Save()
     {
         // Written beside the old file first, so a crash halfway can't leave a broken one.
-        File.WriteAllText(file + ".new", JsonSerializer.Serialize(this, Json));
-        File.Move(file + ".new", file, overwrite: true);
+        System.IO.File.WriteAllText(File + ".new", JsonSerializer.Serialize(this, Json));
+        System.IO.File.Move(File + ".new", File, overwrite: true);
     }
+
+    /// <summary>Takes over whatever the file says now, in place, because the open wallpapers look at this very object.</summary>
+    public void Reload()
+    {
+        var s = Load(File);
+        bool samePictures = s.Image == Image && s.Monitors.Count == Monitors.Count && !s.Monitors.Except(Monitors).Any();
+        if (!samePictures) ImageForNow = null;
+        (Image, Monitors, Fps, Motion, Rain, BrightLights, Depth, PauseBelowVisible) = (s.Image, s.Monitors, s.Fps, s.Motion, s.Rain, s.BrightLights, s.Depth, s.PauseBelowVisible);
+    }
+
+    public override string ToString() => $"{Fps} fps, motion {Motion}, rain {Rain}, bright lights {BrightLights}, depth {Depth}, {Shared}" + string.Concat(Monitors.Select(m => $", {m.Key}: {m.Value}"));
 
     [JsonIgnore] public string? Shared => ImageForNow ?? Image ?? WindowsWallpaper;
     public string? For(string monitor) => Monitors.GetValueOrDefault(monitor) ?? Shared;
@@ -61,7 +72,7 @@ internal sealed class Settings
 internal static class Startup
 {
     private const string Key = @"Software\Microsoft\Windows\CurrentVersion\Run", Name = "LocalWallpaper";
-    private static string Command => $"\"{Environment.ProcessPath}\"";
+    private static string Command => $"\"{Environment.ProcessPath}\" {Program.QuietStart(null)}";
 
     public static bool Enabled
     {

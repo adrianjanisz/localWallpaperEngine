@@ -1,4 +1,5 @@
 using System.Drawing.Imaging;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace LocalWallpaper;
@@ -13,52 +14,47 @@ internal static class Program
 
         try
         {
-            var settings = Settings.Load(Option("--settings"));
-            settings.ImageForNow = Option("--image");
-            string image = settings.Shared ?? "", folder = Option("--snapshot") ?? "";
-            // A chosen file that has since disappeared is no reason not to start: the Windows wallpaper steps in and the menu can fix it.
-            if (!File.Exists(image) && (folder != "" || !File.Exists(Settings.WindowsWallpaper)))
-                throw new FileNotFoundException($"No picture to animate. Looked for: {settings.Shared ?? "your Windows wallpaper, but none is set"}");
+            string? settingsFile = Option("--settings");
+            if (args.Contains("--dashboard")) return ShowDashboard(settingsFile);
 
-            if (folder != "") return Snapshot(settings, image, folder, Option("--size") ?? "1920x1080", Option("--times") ?? "0", Option("--mouse") ?? "0,0");
+            var settings = Settings.Load(settingsFile);
+            settings.ImageForNow = Option("--image");
+            if (Option("--snapshot") is { } folder) return Snapshot(settings, folder, Option("--size") ?? "1920x1080", Option("--times") ?? "0", Option("--mouse") ?? "0,0");
 
             using var single = new Mutex(true, "LocalWallpaper.Running", out bool first);
-            if (!first) return 0;
+            if (!first) return args.Contains(Quiet) ? 0 : ShowDashboard(settingsFile); // already running, so whoever started it again wants to change something
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             var app = new WallpaperApp(settings, Option("--log"));
-            if (Option("--do") is { } steps) Rehearse(app, steps);
+            if (!args.Contains(Quiet)) app.ShowDashboard();
+            if (Option("--seconds") is { } seconds)
+            {
+                var stop = new System.Windows.Forms.Timer { Interval = int.Parse(seconds) * 1000, Enabled = true };
+                stop.Tick += (_, _) => { stop.Stop(); app.ExitThread(); };
+            }
             Application.Run(app);
             return 0;
         }
         catch (Exception e)
         {
             Console.Error.WriteLine(e);
-            if (args.Length == 0) MessageBox.Show(e.Message, "Local Wallpaper", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (!args.Contains("--snapshot")) MessageBox.Show(e.Message, "Local Wallpaper", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }
 
-    /// <summary>Runs a list of timed steps, such as "2 click Rain/Heavy; 5 pick C:\a.jpg; 9 quit", so a live run can be tested without touching the mouse.</summary>
-    private static void Rehearse(WallpaperApp app, string steps)
-    {
-        foreach (string step in steps.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-        {
-            string[] part = step.Split(' ', 3);
-            var timer = new System.Windows.Forms.Timer { Interval = Math.Max(1, (int)(float.Parse(part[0]) * 1000)), Enabled = true };
-            timer.Tick += (_, _) =>
-            {
-                timer.Dispose();
-                if (part[1] == "quit") app.ExitThread();
-                else if (part[1] == "click") app.Click(part[2]);
-                else if (part[1] == "pick") app.Pick(null, part[2]);
-                else if (part[1].StartsWith("pick@")) app.Pick(part[1][5..], part[2]);
-            };
-        }
-    }
+    private const string Quiet = "--quiet";
+
+    /// <summary>The options that start the wallpaper without opening the dashboard, for when nobody asked to see it.</summary>
+    public static string QuietStart(string? settingsFile) => Quiet + (settingsFile != null ? $" --settings \"{settingsFile}\"" : "");
+
+    /// <summary>Kept apart so the wallpaper itself never loads the window toolkit the dashboard is made with.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int ShowDashboard(string? settingsFile) => Dashboard.DashboardWindow.Run(settingsFile);
 
     /// <summary>Saves frames and the separated layers as PNGs, without touching the desktop.</summary>
-    private static int Snapshot(Settings settings, string image, string folder, string size, string times, string mouse)
+    private static int Snapshot(Settings settings, string folder, string size, string times, string mouse)
     {
+        string image = settings.Shared ?? throw new FileNotFoundException("No picture given, and Windows has no wallpaper set");
         Directory.CreateDirectory(folder);
         int[] wh = size.Split('x').Select(int.Parse).ToArray();
         float[] xy = mouse.Split(',').Select(float.Parse).ToArray();
@@ -66,7 +62,7 @@ internal static class Program
         using var renderer = new Renderer();
         using var wallpaper = renderer.Load(image, settings, monitors);
         using var view = wallpaper.CreateView(wh[0], wh[1]);
-        bool video = VideoWallpaper.IsVideo(image);
+        bool video = FileKinds.IsVideo(image);
         var clock = System.Diagnostics.Stopwatch.StartNew();
         double now = 0;
         foreach (string t in times.Split(','))

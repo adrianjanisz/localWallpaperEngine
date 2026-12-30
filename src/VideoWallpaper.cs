@@ -9,10 +9,6 @@ namespace LocalWallpaper;
 /// </summary>
 internal sealed unsafe class VideoWallpaper : Wallpaper
 {
-    private static readonly string[] Extensions = [".mp4", ".m4v", ".mov", ".wmv", ".avi", ".mkv", ".webm"];
-    public static bool IsVideo(string path) => Extensions.Contains(Path.GetExtension(path).ToLowerInvariant());
-    public static string FileFilter => string.Join(";", Extensions.Select(e => "*" + e));
-
     [DllImport("mfplat")] private static extern int MFStartup(uint version, uint flags);
     [DllImport("mfplat")] private static extern int MFCreateAttributes(nint* attributes, uint size);
     [DllImport("mfplat")] private static extern int MFCreateDXGIDeviceManager(uint* token, nint* manager);

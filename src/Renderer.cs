@@ -38,7 +38,7 @@ internal sealed unsafe class Renderer : IDisposable
     public Wallpaper Load(string path, Settings settings, IReadOnlyCollection<Size> monitors)
     {
         if (!File.Exists(path)) throw new UnreadableFileException(path);
-        return VideoWallpaper.IsVideo(path) ? new VideoWallpaper(this, path, monitors) : new PhotoWallpaper(this, PhotoLayers.Load(path, monitors), settings);
+        return FileKinds.IsVideo(path) ? new VideoWallpaper(this, path, monitors) : new PhotoWallpaper(this, PhotoLayers.Load(path, monitors), settings);
     }
 
     public void Draw(nint shader, nint target, int width, int height, float[] constants, ReadOnlySpan<nint> images)

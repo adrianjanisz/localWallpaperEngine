@@ -1,0 +1,90 @@
+<Window x:Class="LocalWallpaper.Dashboard.DashboardWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Local Wallpaper" Width="760" SizeToContent="Height" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource Window}" Foreground="{DynamicResource Text}" FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="40" ResizeBorderThickness="0" GlassFrameThickness="1" CornerRadius="0" UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
+
+    <StackPanel>
+        <DockPanel Height="40">
+            <Image Source="/app.ico" Width="16" Height="16" Margin="16,0,8,0" />
+            <Button DockPanel.Dock="Right" Style="{StaticResource WindowButton}" Tag="Close" Content="&#xE8BB;" AutomationProperties.Name="Close" Click="OnClose" />
+            <Button DockPanel.Dock="Right" Style="{StaticResource WindowButton}" Content="&#xE921;" AutomationProperties.Name="Minimize" Click="OnMinimize" />
+            <TextBlock Text="Local Wallpaper" FontSize="12" />
+        </DockPanel>
+
+        <!-- The monitors, laid out the way they stand on the desk -->
+        <ItemsControl x:Name="Overview" ItemsSource="{Binding Monitors}" Width="{Binding OverviewWidth}" Height="{Binding OverviewHeight}" HorizontalAlignment="Center" Margin="0,16,0,0" Focusable="False">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><Canvas /></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemContainerStyle>
+                <Style TargetType="ContentPresenter">
+                    <Setter Property="Canvas.Left" Value="{Binding Left}" />
+                    <Setter Property="Canvas.Top" Value="{Binding Top}" />
+                </Style>
+            </ItemsControl.ItemContainerStyle>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Button Style="{StaticResource MonitorTile}" Width="{Binding Width}" Height="{Binding Height}" ToolTip="{Binding FileName}" AutomationProperties.Name="{Binding Spoken}" Click="OnMonitor" AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop" />
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <DockPanel Margin="28,20,28,0" Height="32">
+            <Button DockPanel.Dock="Right" Style="{StaticResource MainButton}" Content="Choose wallpaper" Click="OnChoose" IsEnabled="{Binding Ready}" />
+            <Button DockPanel.Dock="Right" Content="Use Windows wallpaper" Margin="0,0,8,0" Click="OnUseWindows" IsEnabled="{Binding Ready}" Visibility="{Binding CanUseWindows, Converter={StaticResource Shown}}" />
+            <ListBox Style="{StaticResource Segments}" HorizontalAlignment="Left" ItemsSource="{Binding Targets}" SelectedIndex="{Binding Target}" Visibility="{Binding SeveralMonitors, Converter={StaticResource Shown}}" AutomationProperties.Name="Monitor to change" />
+        </DockPanel>
+        <TextBlock Style="{StaticResource Note}" Text="{Binding Problem}" Foreground="{DynamicResource Warning}" Height="18" Margin="28,8,28,0" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
+
+        <Grid Margin="28,10,28,20">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition />
+                <ColumnDefinition Width="56" />
+                <ColumnDefinition />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel IsEnabled="{Binding HasPhoto}">
+                <TextBlock Style="{StaticResource Heading}" Text="Photo effects" />
+                <DockPanel Style="{StaticResource Row}">
+                    <TextBlock Text="Motion" />
+                    <ListBox Style="{StaticResource Segments}" ItemsSource="{Binding MotionChoices}" SelectedIndex="{Binding Motion}" AutomationProperties.Name="Motion" />
+                </DockPanel>
+                <DockPanel Style="{StaticResource Row}">
+                    <TextBlock Text="Rain" />
+                    <ListBox Style="{StaticResource Segments}" ItemsSource="{Binding RainChoices}" SelectedIndex="{Binding Rain}" AutomationProperties.Name="Rain" />
+                </DockPanel>
+                <DockPanel Style="{StaticResource Row}">
+                    <TextBlock Text="Depth follows the mouse" />
+                    <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding Depth}" AutomationProperties.Name="Depth follows the mouse" />
+                </DockPanel>
+                <DockPanel Style="{StaticResource Row}" Visibility="{Binding HasLights, Converter={StaticResource Shown}}">
+                    <TextBlock Text="Brighter lights" />
+                    <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding BrightLights}" AutomationProperties.Name="Brighter lights" />
+                </DockPanel>
+            </StackPanel>
+
+            <StackPanel Grid.Column="2">
+                <TextBlock Style="{StaticResource Heading}" Text="General" />
+                <DockPanel Style="{StaticResource Row}">
+                    <Button DockPanel.Dock="Right" Content="{Binding PauseText}" MinWidth="84" Click="OnPause" />
+                    <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Margin="0,0,12,0" AutomationProperties.LiveSetting="Polite" />
+                </DockPanel>
+                <DockPanel Style="{StaticResource Row}">
+                    <CheckBox DockPanel.Dock="Right" Style="{StaticResource Switch}" IsChecked="{Binding Smooth}" AutomationProperties.Name="60 frames per second" />
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="60 frames per second" />
+                        <TextBlock Style="{StaticResource Note}" Text="Smoother, but uses about twice the graphics power" />
+                    </StackPanel>
+                </DockPanel>
+                <DockPanel Style="{StaticResource Row}">
+                    <TextBlock Text="Start with Windows" />
+                    <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding StartWithWindows}" AutomationProperties.Name="Start with Windows" />
+                </DockPanel>
+            </StackPanel>
+        </Grid>
+    </StackPanel>
+</Window>

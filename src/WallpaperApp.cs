@@ -23,9 +23,10 @@ internal sealed class WallpaperApp : ApplicationContext
     private readonly StreamWriter? log;
     private readonly List<Monitor> monitors = [];
     private readonly Dictionary<string, Wallpaper> wallpapers = []; // open files, shared by every monitor that shows them
-    private readonly HashSet<string> warned = [];
+    private readonly HashSet<string> warned = [], unopened = []; // files that failed: ever, and in the last try
     private readonly SystemWatcher watcher;
-    private readonly TrayMenu tray;
+    private readonly TrayIcon tray;
+    private readonly SynchronizationContext main = SynchronizationContext.Current!;
     private readonly FramePacer pacer;
     private readonly System.Windows.Forms.Timer checkTimer = new() { Interval = 400 };
     private readonly System.Windows.Forms.Timer rebuildTimer = new() { Interval = FirstRetry };
@@ -34,23 +35,18 @@ internal sealed class WallpaperApp : ApplicationContext
     private Renderer? renderer;
     private nint layer;
     private double lastFrame, lastLog, slowestCheck, longestGap;
-    private bool fullScreenApp;
+    private bool fullScreenApp, paused, applying, unreadable;
 
     public WallpaperApp(Settings settings, string? logPath)
     {
         this.settings = settings;
         if (logPath != null) log = new StreamWriter(logPath) { AutoFlush = true };
 
-        tray = new TrayMenu(settings);
-        tray.PauseChanged += Check;
-        tray.LookChanged += SaveSettings;
-        tray.SpeedChanged += () => { pacer!.Fps = settings.Fps; SaveSettings(); };
-        tray.WallpaperPicked += PickWallpaper;
-        tray.QuitRequested += ExitThread;
-
+        tray = new TrayIcon(ShowDashboard, ExitThread);
         watcher = new SystemWatcher();
         watcher.StateChanged += Check;
         watcher.Notified += Log;
+        watcher.Asked += Answer;
         watcher.DesktopChanged += () => RebuildSoon(FirstRetry); // several arrive at once
         watcher.WallpaperChanged += () => { if (monitors.Count > 0) Try(ShowWallpapers); };
         rebuildTimer.Tick += (_, _) => { rebuildTimer.Stop(); Rebuild(); };
@@ -88,6 +84,41 @@ internal sealed class WallpaperApp : ApplicationContext
         });
     }
 
+    public void ShowDashboard() => Process.Start(Environment.ProcessPath!, $"--dashboard --settings \"{settings.File}\"");
+
+    /// <summary>Replies to the dashboard.</summary>
+    private nint Answer(int message, nint value)
+    {
+        if (message == Link.SetPaused)
+        {
+            paused = value != 0;
+            Check();
+        }
+        else if (message == Link.SettingsChanged && !applying)
+        {
+            // Opening a file can take a moment and shouldn't happen while the dashboard is waiting for this reply.
+            applying = true;
+            main.Post(_ => { try { ApplySettings(); } finally { applying = false; } }, null);
+        }
+        return Link.Answer(State, applying, unreadable);
+    }
+
+    private WallpaperState State =>
+        monitors.Count == 0 ? WallpaperState.Starting : paused ? WallpaperState.Paused : fullScreenApp ? WallpaperState.FullScreen
+        : monitors.All(m => m.View == null) ? WallpaperState.Nothing : monitors.Any(m => m.Active) ? WallpaperState.Running : WallpaperState.Covered;
+
+    private void ApplySettings()
+    {
+        var before = monitors.Select(m => settings.For(m.Screen.DeviceName)).ToHashSet();
+        try { settings.Reload(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { Log($"settings not read: {e.Message}"); return; }
+        Log($"settings: {settings}");
+        warned.Clear();
+        pacer.Fps = settings.Fps;
+        if (monitors.Count > 0) Try(ShowWallpapers);
+        unreadable = unopened.Except(before).Any(); // a file that was already missing is no reason to refuse this change
+    }
+
     private void Retry() => RebuildSoon(Math.Min(rebuildTimer.Interval * 2, SlowestRetry));
 
     /// <summary>Runs something that needs the graphics card, and starts over if the card lets us down.</summary>
@@ -105,9 +136,10 @@ internal sealed class WallpaperApp : ApplicationContext
     /// <summary>Gives every monitor the wallpaper the settings ask for, and closes the ones no longer used.</summary>
     private void ShowWallpapers()
     {
+        unopened.Clear();
         foreach (var m in monitors)
         {
-            var wallpaper = OpenOrWarn(settings.For(m.Screen.DeviceName)) ?? OpenOrWarn(settings.Shared) ?? OpenOrWarn(Settings.WindowsWallpaper);
+            var wallpaper = OpenOrWarn(settings.For(m.Screen.DeviceName)) ?? m.Wallpaper ?? OpenOrWarn(settings.Shared) ?? OpenOrWarn(Settings.WindowsWallpaper);
             if (wallpaper == m.Wallpaper) continue;
             m.View?.Dispose();
             m.Wallpaper = wallpaper;
@@ -143,34 +175,10 @@ internal sealed class WallpaperApp : ApplicationContext
         catch (UnreadableFileException e)
         {
             Log(e.Message);
-            if (warned.Add(path)) tray.Warn("Local Wallpaper", e.Message);
+            unopened.Add(path);
+            if (!applying && warned.Add(path)) tray.Warn(e.Message); // the dashboard shows it itself
             return null;
         }
-    }
-
-    private void PickWallpaper(string? monitor, string? path)
-    {
-        if (renderer == null) return;
-        try { if (path != null) Open(path); }
-        catch (UnreadableFileException e)
-        {
-            Log(e.Message);
-            tray.Warn("Local Wallpaper", e.Message);
-            return; // keep what was there
-        }
-        catch (Exception e) { Log($"failed: {e.Message}"); DropRenderer(); Retry(); return; }
-
-        if (monitor == null) { settings.Image = path; settings.ImageForNow = null; }
-        else if (path == null) settings.Monitors.Remove(monitor);
-        else settings.Monitors[monitor] = path;
-        SaveSettings();
-        Try(ShowWallpapers);
-    }
-
-    private void SaveSettings()
-    {
-        try { settings.Save(); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log(e.Message); tray.Warn("Couldn't save the settings", e.Message); }
     }
 
     private void TearDown()
@@ -198,7 +206,7 @@ internal sealed class WallpaperApp : ApplicationContext
         double started = clock.Elapsed.TotalMilliseconds;
         var covers = Visibility.FindCovers();
         fullScreenApp = Visibility.FullScreenApp(covers);
-        bool stopAll = tray.Paused || fullScreenApp || watcher.Locked || watcher.DisplayOff;
+        bool stopAll = paused || fullScreenApp || watcher.Locked || watcher.DisplayOff;
         foreach (var m in monitors)
         {
             m.Visible = Visibility.VisibleShare(m.Screen.WorkingArea, covers.Select(c => c.Bounds));
@@ -214,7 +222,7 @@ internal sealed class WallpaperApp : ApplicationContext
         if (log != null && now - lastLog >= 2)
         {
             Log(string.Join("  ", monitors.Select(m => $"[{m.Screen.Bounds.Width}x{m.Screen.Bounds.Height}@{m.Screen.Bounds.X} visible={m.Visible:P0} fps={m.Frames / (now - lastLog):F1}]"))
-                + (fullScreenApp ? " fullscreen" : "") + (watcher.Locked ? " locked" : "") + (watcher.DisplayOff ? " display-off" : "") + (tray.Paused ? " paused" : "") + $"  slowest check {slowestCheck:F1} ms, longest frame gap {longestGap * 1000:F0} ms");
+                + (fullScreenApp ? " fullscreen" : "") + (watcher.Locked ? " locked" : "") + (watcher.DisplayOff ? " display-off" : "") + (paused ? " paused" : "") + $"  slowest check {slowestCheck:F1} ms, longest frame gap {longestGap * 1000:F0} ms");
             foreach (var m in monitors) m.Frames = 0;
             lastLog = now;
             slowestCheck = longestGap = 0;
@@ -249,15 +257,11 @@ internal sealed class WallpaperApp : ApplicationContext
         }
     }
 
-    /// <summary>Clicks a menu item, for testing.</summary>
-    public void Click(string item) => Log($"click {item}: {(tray.Click(item) ? "ok" : "not found")}");
-    /// <summary>Same as choosing a file in the menu, for testing.</summary>
-    public void Pick(string? monitor, string? path) { Log($"pick {path} for {monitor ?? "all"}"); PickWallpaper(monitor, path); }
-
     private void Log(string text) => log?.WriteLine($"{DateTime.Now:HH:mm:ss.f} {text}");
 
     protected override void ExitThreadCore()
     {
+        Link.Broadcast(Link.Quit); // takes the dashboard along
         checkTimer.Stop();
         rebuildTimer.Stop();
         DropRenderer();
@@ -272,7 +276,7 @@ internal sealed class WallpaperApp : ApplicationContext
     }
 }
 
-/// <summary>Listens for locking, screens turning off, monitor or wallpaper changes, and Explorer restarts.</summary>
+/// <summary>Listens for locking, screens turning off, monitor or wallpaper changes, Explorer restarts and the dashboard.</summary>
 internal sealed class SystemWatcher : NativeWindow, IDisposable
 {
     private readonly int taskbarCreated = Native.RegisterWindowMessage("TaskbarCreated");
@@ -281,12 +285,13 @@ internal sealed class SystemWatcher : NativeWindow, IDisposable
 
     public event Action? StateChanged, DesktopChanged, WallpaperChanged;
     public event Action<string>? Notified;
+    public event Func<int, nint, nint>? Asked;
     public bool Locked { get; private set; }
     public bool DisplayOff { get; private set; }
 
     public SystemWatcher()
     {
-        CreateHandle(new CreateParams { Caption = "LocalWallpaper.Watcher" }); // never shown, but top level so it hears broadcasts
+        CreateHandle(new CreateParams { Caption = Link.WatcherTitle }); // never shown, but top level so it hears broadcasts
         Native.WTSRegisterSessionNotification(Handle, 0);
         var displayState = new Guid("6fe69556-704a-47a0-8f24-c28d936fda47");
         powerNotification = Native.RegisterPowerSettingNotification(Handle, ref displayState, 0);
@@ -297,6 +302,7 @@ internal sealed class SystemWatcher : NativeWindow, IDisposable
 
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == Link.Status || m.Msg == Link.SettingsChanged || m.Msg == Link.SetPaused) { m.Result = Asked?.Invoke(m.Msg, m.WParam) ?? 0; return; }
         if (m.Msg == taskbarCreated || m.Msg == Native.WM_DISPLAYCHANGE) DesktopChanged?.Invoke();
         else if (m.Msg == Native.WM_SETTINGCHANGE && m.WParam == 0x14 /* desktop wallpaper */) WallpaperChanged?.Invoke();
         else if (m.Msg == Native.WM_WTSSESSION_CHANGE && m.WParam is 7 or 8) 

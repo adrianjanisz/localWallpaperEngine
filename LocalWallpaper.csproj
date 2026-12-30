@@ -5,17 +5,21 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <RootNamespace>LocalWallpaper</RootNamespace>
     <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <PredefinedCulturesOnly>false</PredefinedCulturesOnly> <!-- the dashboard needs en-US to exist by name -->
     <!-- One quiet background app: smallest heap, no parallel GC threads. -->
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <TieredPGO>false</TieredPGO>
   </PropertyGroup>
 
   <ItemGroup>
+    <Using Include="System.IO" />
+    <Resource Include="app.ico" />
     <None Include="shaders\**" CopyToOutputDirectory="PreserveNewest" />
     <None Include="scenes\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
