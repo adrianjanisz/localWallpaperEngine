@@ -14,23 +14,26 @@ dotnet build -c Release
 .\bin\Release\net10.0-windows\LocalWallpaper.exe
 ```
 
-It starts with your current Windows wallpaper. Right-click its icon in the system tray for everything else.
+It starts with your current Windows wallpaper and opens the dashboard. Closing the dashboard leaves the wallpaper running.
 
-## Tray menu
+To get back to it, click the icon next to the clock or start the app again. Right-clicking the icon offers "Show dashboard" and "Quit".
 
-| Item | What it does |
+## Dashboard
+
+| Setting | What it does |
 | --- | --- |
-| Pause | Freezes the picture until you untick it |
-| Wallpaper | Picks a picture or video for all monitors, or a different one per monitor |
+| Choose wallpaper | Picks a picture or video for the selected monitor, or for all of them. Dropping a file on a monitor works too |
 | Motion | Calm, Normal or Strong |
 | Rain | Off, Light or Heavy |
-| Bright lights | Stronger glow, for photos with `lights` set up |
 | Depth follows the mouse | Near and far parts of the photo shift slightly |
-| Smoother motion (60 fps) | Twice as many frames, for about twice the graphics use |
-| Start with Windows | Off until you tick it |
+| Brighter lights | Stronger glow. Only shown for photos with `lights` set up |
+| Pause | Freezes the picture until you resume it |
+| 60 frames per second | Twice as many frames, for about twice the graphics use |
+| Start with Windows | Off until you turn it on. Starts without opening the dashboard |
 
-Choices apply right away and are kept in `settings.json` next to the app.
-Motion, rain, lights and depth only affect photos, not videos.
+Choices apply right away and are kept in `settings.json` next to the app. The photo effects do nothing for videos.
+
+The dashboard is a separate process, so it uses no memory once it is closed.
 
 ## When it pauses
 
@@ -73,4 +76,5 @@ For photos this also saves the detected sky and the distances. Other options:
 - `--settings <file>` uses other settings than the ones next to the app.
 - `--mouse 1,-1` puts the mouse in a corner for a snapshot, from -1 to 1 each way.
 - `--log <file>` records frame rates and pauses while running.
-- `--do "3 click Rain/Heavy; 8 quit"` clicks menu items after so many seconds.
+- `--quiet` starts without opening the dashboard, and `--dashboard` opens only the dashboard.
+- `--seconds 30` quits by itself after that long.
