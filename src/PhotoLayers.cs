@@ -30,12 +30,17 @@ internal sealed class PhotoLayers
     public static PhotoLayers Load(string path, IEnumerable<Size> monitors)
     {
         var (photo, w, h, scale) = ReadPhoto(path, monitors);
-        var scene = Scene.ForImage(path) ?? new Scene();
+        byte[]? skyArea = null;
+        if (Scene.ForImage(path) is not { } scene)
+        {
+            scene = new Scene();
+            (scene.Sky, skyArea) = SkyFinder.Find(photo, w, h);
+        }
 
-        bool[] sky = scene.Sky != null ? FindSky(photo, w, h, scene.Sky) : new bool[w * h];
+        bool[] sky = scene.Sky != null ? FindSky(photo, w, h, scene.Sky, skyArea) : new bool[w * h];
         var (plate, pw, ph) = BuildPlate(photo, sky, w, h);
         byte[] mask = new byte[w * h];
-        if (scene.Sky != null) FillSkyMask(mask, photo, sky, plate, w, h, pw, ph, scene.Sky);
+        if (scene.Sky != null) FillSkyMask(mask, photo, sky, skyArea, plate, w, h, pw, ph, scene.Sky);
         var (depth, dw, dh) = BuildDepth(w, h, scene, scale);
         return new PhotoLayers
         {
@@ -88,17 +93,17 @@ internal sealed class PhotoLayers
         return pixels;
     }
 
-    private static float Luma(byte[] p, int i) => p[i] * 0.114f + p[i + 1] * 0.587f + p[i + 2] * 0.299f;
+    public static float Luma(byte[] p, int i) => p[i] * 0.114f + p[i + 1] * 0.587f + p[i + 2] * 0.299f;
 
     /// <summary>Spreads down from the top edge through bright, neutral pixels until something solid is hit.</summary>
-    private static bool[] FindSky(byte[] p, int w, int h, Scene.SkyHint hint)
+    private static bool[] FindSky(byte[] p, int w, int h, Scene.SkyHint hint, byte[]? area)
     {
         var sky = new bool[w * h];
         var queue = new Queue<int>();
         int limit = (int)(h * hint.Horizon) * w;
         void Visit(int i)
         {
-            if (sky[i] || Luma(p, i * 4) < hint.MinLuma || p[i * 4 + 2] - p[i * 4] > hint.MaxWarmth) return;
+            if (sky[i] || area != null && area[i] < 255 || Luma(p, i * 4) < hint.MinLuma || p[i * 4 + 2] - p[i * 4] > hint.MaxWarmth) return;
             sky[i] = true;
             queue.Enqueue(i);
         }
@@ -241,7 +246,7 @@ internal sealed class PhotoLayers
     /// Compares each pixel with the painted-out sky behind it. That gives soft edges and also catches
     /// sky showing through railings and mesh, which spreading from the top can't reach.
     /// </summary>
-    private static void FillSkyMask(byte[] mask, byte[] p, bool[] sky, byte[] plate, int w, int h, int pw, int ph, Scene.SkyHint hint)
+    private static void FillSkyMask(byte[] mask, byte[] p, bool[] sky, byte[]? area, byte[] plate, int w, int h, int pw, int ph, Scene.SkyHint hint)
     {
         const int reach = 48;
         int bottom = (int)(h * hint.Horizon);
@@ -255,7 +260,7 @@ internal sealed class PhotoLayers
                 float behind = Luma(plate, (Math.Min(y / 2, ph - 1) * pw + Math.Min(x / 2, pw - 1)) * 4);
                 float light = Smooth(behind * 0.62f, behind * 0.90f, Luma(p, i * 4));
                 float neutral = 1 - Smooth(hint.MaxWarmth * 0.6f, hint.MaxWarmth * 1.3f, p[i * 4 + 2] - p[i * 4]);
-                mask[i] = (byte)(255 * light * neutral + 0.5f);
+                mask[i] = (byte)((area?[i] ?? 255) * light * neutral + 0.5f);
             }
         });
     }
@@ -311,7 +316,7 @@ internal sealed class PhotoLayers
         return (result, dw, dh);
     }
 
-    private static float[] Blur(float[] from, int w, int h, int radius)
+    public static float[] Blur(float[] from, int w, int h, int radius)
     {
         var to = new float[from.Length];
         for (int y = 0; y < h; y++)

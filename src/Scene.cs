@@ -18,7 +18,7 @@ internal sealed class Scene
     public sealed class DustSettings { public float Amount { get; set; } = 0.3f; public float[] Color { get; set; } = [0.8f, 0.74f, 0.64f]; }
     public sealed class LightSettings { public float[] Color { get; set; } = [1, 1, 1]; public float Glow { get; set; } = 0.5f; public float[][] Points { get; set; } = []; }
 
-    /// <summary>Loads scenes/&lt;photo name&gt;.json, or null when the photo doesn't have one.</summary>
+    /// <summary>Loads scenes/&lt;photo name&gt;.json, or null when the photo doesn't have one and has to be worked out.</summary>
     public static Scene? ForImage(string imagePath)
     {
         string file = Path.Combine(AppContext.BaseDirectory, "scenes", Path.GetFileNameWithoutExtension(imagePath) + ".json");
